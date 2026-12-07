@@ -1,0 +1,6 @@
+{
+  // vitest is not a dependency of this package (no-install decision); its globals come from the workspace copy in packages/core.
+  "extends": "./tsconfig.json",
+  "include": ["src/**/*", "test/**/*"],
+  "files": ["../core/node_modules/vitest/globals.d.ts"]
+}

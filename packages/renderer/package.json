@@ -36,7 +36,8 @@
   "scripts": {
     "build": "tsup",
     "dev": "tsup --watch",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json",
+    "test": "../core/node_modules/.bin/vitest run --globals --dir test",
     "clean": "rm -rf dist",
     "prepublishOnly": "pnpm build"
   },
