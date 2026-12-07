@@ -1,6 +1,10 @@
 import { z } from "zod";
 import { LocalizationOptions } from "../localization";
-import { AbstractEmbedder, type EmbedTextNode } from "./abstract-embedder";
+import {
+  AbstractEmbedder,
+  generate_embed_token,
+  type EmbedTextNode,
+} from "./abstract-embedder";
 import { InstagramEmbedder } from "./instagram-embedder";
 import { SpotifyEmbedder } from "./spotify-embedder";
 import { ThreeSpeakEmbedder } from "./three-speak-embedder";
@@ -31,6 +35,7 @@ export class AssetEmbedder {
   private readonly options: AssetEmbedderOptions;
   private readonly localization: LocalizationOptions;
   private readonly embedders: AbstractEmbedder[];
+  private embed_token: string | undefined = undefined;
 
   public constructor(
     options: AssetEmbedderOptions,
@@ -55,43 +60,59 @@ export class AssetEmbedder {
     asset_embedder_options_schema.parse(o);
   }
 
+  /** Starts a new document: rotates the marker token used by this render. */
+  public start_document(): void {
+    this.embed_token = generate_embed_token();
+  }
+
   public insert_assets(input: string): string {
     const size = {
       width: this.options.width,
       height: this.options.height,
     };
-    return this.insert_marked_embeds_to_rendered_output(input, size);
+    try {
+      return this.insert_marked_embeds_to_rendered_output(input, size);
+    } finally {
+      this.embed_token = undefined;
+    }
   }
 
   public insert_marked_embeds_to_rendered_output(
     input: string,
     size: { width: number; height: number },
   ): string {
+    if (!this.embed_token) return input;
     return AbstractEmbedder.insert_all_embeds(
       this.embedders,
       input,
       size,
+      this.embed_token,
     );
   }
 
-  public process_text_node_and_insert_embeds(
-    node: EmbedTextNode,
-  ): { links: string[]; images: string[] } {
+  public process_text_node_and_insert_embeds(node: EmbedTextNode): {
+    links: string[];
+    images: string[];
+  } {
     const out: { links: string[]; images: string[] } = {
       links: [],
       images: [],
     };
 
+    const token = this.embed_token;
     for (const embedder of this.embedders) {
       const metadata = embedder.get_embed_metadata(node);
       if (metadata) {
-        node.data = node.data.replace(
-          metadata.url,
-          AbstractEmbedder.get_embed_marker(
-            metadata.id,
-            embedder.type,
-          ),
-        );
+        if (token) {
+          node.data = node.data.replace(
+            metadata.url,
+            AbstractEmbedder.get_embed_marker(
+              metadata.id,
+              embedder.type,
+              token,
+            ),
+          );
+        }
         if (metadata.image) out.images.push(metadata.image);
         if (metadata.link) out.links.push(metadata.link);
       }

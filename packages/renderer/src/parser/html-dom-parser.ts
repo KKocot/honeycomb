@@ -1,8 +1,5 @@
 import * as xmldom from "@xmldom/xmldom";
-import {
-  Localization,
-  LocalizationOptions,
-} from "../localization";
+import { Localization, LocalizationOptions } from "../localization";
 import {
   AssetEmbedder,
   AssetEmbedderOptions,
@@ -98,16 +95,14 @@ export class HtmlDOMParser {
       links: new Set(),
     };
 
+    this.embedder.start_document();
+
     try {
       const doc: Document = this.dom_parser.parseFromString(
         preprocess_html(html),
         "text/html",
       );
-      this.node_processor.traverse_dom_node(
-        doc,
-        this.state,
-        this.mutate,
-      );
+      this.node_processor.traverse_dom_node(doc, this.state, this.mutate);
       if (this.mutate) this.postprocess_dom(doc);
 
       this.parsed_document = doc;
@@ -122,35 +117,23 @@ export class HtmlDOMParser {
 
   public get_state(): State {
     if (!this.parsed_document)
-      throw new HtmlDOMParserError(
-        "Html has not been parsed yet",
-      );
+      throw new HtmlDOMParserError("Html has not been parsed yet");
     return this.state;
   }
 
   public get_parsed_document(): Document {
     if (!this.parsed_document)
-      throw new HtmlDOMParserError(
-        "Html has not been parsed yet",
-      );
+      throw new HtmlDOMParserError("Html has not been parsed yet");
     return this.parsed_document;
   }
 
   public get_parsed_document_as_string(): string {
-    return this.xml_serializer.serializeToString(
-      this.get_parsed_document(),
-    );
+    return this.xml_serializer.serializeToString(this.get_parsed_document());
   }
 
   private postprocess_dom(doc: Document): void {
-    this.image_processor.hide_images_if_needed(
-      doc,
-      this.mutate,
-    );
-    this.image_processor.proxify_images_if_needed(
-      doc,
-      this.mutate,
-    );
+    this.image_processor.hide_images_if_needed(doc, this.mutate);
+    this.image_processor.proxify_images_if_needed(doc, this.mutate);
   }
 }
 
@@ -201,10 +184,7 @@ interface GistMetadata {
 }
 
 function preprocess_details(html: string): string {
-  html = html.replace(
-    /<p>\s*(<details>[\s\S]*?<\/details>)\s*<\/p>/g,
-    "$1",
-  );
+  html = html.replace(/<p>\s*(<details>[\s\S]*?<\/details>)\s*<\/p>/g, "$1");
   html = html.replace(
     /(<details>[\s\S]*?<\/pre>)([\s\S]*?)(<\/details>)/g,
     "$1$3$2",
@@ -213,10 +193,7 @@ function preprocess_details(html: string): string {
 }
 
 function preprocess_center(html: string): string {
-  html = html.replace(
-    /<p>\s*(<center>[\s\S]*?<\/center>)\s*<\/p>/g,
-    "$1",
-  );
+  html = html.replace(/<p>\s*(<center>[\s\S]*?<\/center>)\s*<\/p>/g, "$1");
   html = html.replace(
     /(<center>[\s\S]*?<\/pre>)([\s\S]*?)(<\/center>)/g,
     "$1$3$2",
@@ -224,14 +201,10 @@ function preprocess_center(html: string): string {
   return html;
 }
 
-function extract_metadata_from_embed_code(
-  data: string,
-): GistMetadata | null {
+function extract_metadata_from_embed_code(data: string): GistMetadata | null {
   if (!data) return null;
 
-  const match: RegExpMatchArray | null = data.match(
-    GIST_REGEX.htmlReplacement,
-  );
+  const match: RegExpMatchArray | null = data.match(GIST_REGEX.htmlReplacement);
   if (match) {
     const url: string = match[1];
     const full_id: string = match[2];
@@ -252,8 +225,7 @@ function extract_metadata_from_embed_code(
 
 const GIST_REGEX = {
   main: /(https?:\/\/gist\.github\.com\/((.*?)\/(.*)))/i,
-  sanitize:
-    /(https:\/\/gist\.github\.com\/((.*?)\/(.*?))\.js)/i,
+  sanitize: /(https:\/\/gist\.github\.com\/((.*?)\/(.*?))\.js)/i,
   htmlReplacement:
     /<script src="(https:\/\/gist\.github\.com\/((.*?)\/(.*?))\.js)"><\/script>/i,
 };
