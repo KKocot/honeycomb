@@ -1,7 +1,7 @@
 # Multi-stage build for Next.js demo-react-next (honeycomb)
 
 # Stage 1: Build
-FROM node:24-alpine AS builder
+FROM node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS builder
 RUN apk add --no-cache libc6-compat bash
 RUN corepack enable
 WORKDIR /app
@@ -29,7 +29,7 @@ RUN pnpm turbo build --filter=demo-react-next && \
     mkdir -p /app/apps/demo-react-next/public
 
 # Stage 2: Runner
-FROM node:24-alpine AS runner
+FROM node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS runner
 WORKDIR /app
 
 ENV NODE_ENV=production
