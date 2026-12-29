@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createPublicKey, verify as verify_signature } from "node:crypto";
-import { existsSync, globSync, readFileSync } from "node:fs";
+import { existsSync, globSync, readFileSync, writeFileSync } from "node:fs";
 import {
   lock_integrity,
   parse_lock,
@@ -17,8 +17,9 @@ import {
 } from "./registry.mjs";
 
 const LOCKFILE = "pnpm-lock.yaml";
+const ROOT_MANIFEST = "package.json";
 const MANIFESTS = [
-  "package.json",
+  ROOT_MANIFEST,
   "apps/*/package.json",
   "packages/*/package.json",
 ];
@@ -28,7 +29,15 @@ const DEPENDENCY_FIELDS = [
   "optionalDependencies",
 ];
 const INSTALL_SCRIPTS = ["preinstall", "install", "postinstall"];
-const NAME_PATTERN = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/;
+const NAME = String.raw`(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*`;
+const NAME_PATTERN = new RegExp(`^${NAME}$`);
+const NUMBER = String.raw`(?:0|[1-9]\d*)`;
+const PRERELEASE = String.raw`(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?`;
+const VERSION = String.raw`${NUMBER}\.${NUMBER}\.${NUMBER}${PRERELEASE}`;
+const RANGE = String.raw`(?:\^|~|[<>]=?)?(?:${VERSION}|${NUMBER}(?:\.(?:${NUMBER}|x)){0,2})`;
+const PIN_PATTERN = new RegExp(
+  `^(?<selector>(?:${NAME}(?:@${RANGE})?>)?(?<name>${NAME})(?:@${RANGE})?)=(?<version>${VERSION})$`,
+);
 
 const MIN_AGE_DAYS = 3;
 const RECHECK_AGE_DAYS = 7;
@@ -47,6 +56,29 @@ function read_refresh() {
   return names;
 }
 
+function parse_pin(token) {
+  const match = PIN_PATTERN.exec(token);
+  if (!match)
+    throw new Error(`pins: niepoprawny token ${JSON.stringify(token)}`);
+  const { selector, name, version } = match.groups;
+  return { selector, name, version };
+}
+
+function read_pins() {
+  const tokens = (process.env.IN_PINS ?? "").split(/[\s,]+/).filter(Boolean);
+  const pins = tokens.map(parse_pin);
+  const { pnpm } = JSON.parse(readFileSync(ROOT_MANIFEST, "utf8"));
+  const taken = new Set(Object.keys(pnpm?.overrides ?? {}));
+  for (const { selector } of pins) {
+    if (taken.has(selector))
+      throw new Error(
+        `pins: selektor ${selector} powtorzony albo juz obecny w pnpm.overrides`,
+      );
+    taken.add(selector);
+  }
+  return pins;
+}
+
 function read_manifests() {
   return globSync(MANIFESTS)
     .sort()
@@ -60,8 +92,30 @@ function run_pnpm(args) {
   });
 }
 
-function update_lock(refresh) {
-  if (process.env.HAS_PATCH !== "true" && refresh.length === 0) {
+function install_with_overrides(pins) {
+  const original = readFileSync(ROOT_MANIFEST);
+  const manifest = JSON.parse(original.toString("utf8"));
+  const overrides = { ...manifest.pnpm?.overrides };
+  for (const { selector, version } of pins) overrides[selector] = version;
+  const pinned = { ...manifest, pnpm: { ...manifest.pnpm, overrides } };
+  try {
+    writeFileSync(ROOT_MANIFEST, `${JSON.stringify(pinned, null, 2)}\n`);
+    run_pnpm(["install", "--no-frozen-lockfile"]);
+  } finally {
+    writeFileSync(ROOT_MANIFEST, original);
+  }
+}
+
+function apply_pins(pins) {
+  install_with_overrides(pins);
+  // Usuwa z locka sekcje overrides; pnpm zostawia wersje z locka, gdy mieszcza sie w zakresie rodzica.
+  run_pnpm(["install", "--no-frozen-lockfile"]);
+  run_pnpm(["install", "--frozen-lockfile"]);
+}
+
+function update_lock(refresh, pins) {
+  const has_patch = process.env.HAS_PATCH === "true";
+  if (!has_patch && refresh.length === 0 && pins.length === 0) {
     run_pnpm(["install", "--frozen-lockfile"]);
     execFileSync("git", ["diff", "--exit-code", "--stat", "--", LOCKFILE], {
       stdio: "inherit",
@@ -74,6 +128,7 @@ function update_lock(refresh) {
   if (refresh.length > 0) {
     run_pnpm(["-r", "update", ...refresh, "--depth", "Infinity", "--no-save"]);
   }
+  if (pins.length > 0) apply_pins(pins);
   if (read_manifests() !== manifests) {
     throw new Error(
       "aktualizacja locka zmienila package.json, a miala zmienic tylko lockfile",
@@ -361,7 +416,7 @@ function report_problems(check, problems, note) {
   }
 }
 
-async function verify_lock(refresh) {
+async function verify_lock(refresh, pins) {
   const lock = parse_lock(readFileSync(LOCKFILE, "utf8"));
   const base = read_base();
   const versions = group_versions(lock);
@@ -391,6 +446,15 @@ async function verify_lock(refresh) {
       note: unchanged.join(", "),
     });
   }
+  for (const { selector, name, version } of pins) {
+    const before = old_versions.get(name)?.join(", ") ?? "brak";
+    const after = versions.get(name)?.join(", ") ?? "brak";
+    detail(`- pin ${selector}=${version}: ${before} -> ${after}`);
+    if (!lock.has(`${name}@${version}`))
+      config_problems.push(
+        `pin ${selector}: ${name}@${version} nie wystepuje w koncowym locku`,
+      );
+  }
 
   const checked = await map_limit([...lock], CONCURRENCY, (entry) =>
     check_locked(entry, keys),
@@ -417,7 +481,7 @@ async function verify_lock(refresh) {
   if (!base.lock) {
     record({
       check: new_check,
-      status: "BRAK",
+      status: "FAIL",
       note: `nie sprawdzono, brak locka sprzed pushu: ${base.reason}`,
     });
     return;
@@ -450,9 +514,9 @@ async function verify_lock(refresh) {
 
 const command = process.argv[2];
 if (command === "update") {
-  update_lock(read_refresh());
+  update_lock(read_refresh(), read_pins());
 } else if (command === "verify") {
-  await verify_lock(read_refresh()).catch((error) => {
+  await verify_lock(read_refresh(), read_pins()).catch((error) => {
     record({
       check: "weryfikacja locka",
       status: "FAIL",
