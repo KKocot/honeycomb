@@ -1,6 +1,6 @@
 # Honeycomb Vue Demo (Astro)
 
-Interactive demo of `@hiveio/honeycomb-vue` components in an **Astro 5** project using Vue islands.
+Interactive demo of `@hiveio/honeycomb-vue` components in an **Astro 7** project using Vue islands.
 
 **Dev server:** http://localhost:3039/demo/vue-astro/
 

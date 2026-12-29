@@ -17,11 +17,11 @@
     "svelte": "5.63.0"
   },
   "devDependencies": {
-    "@astrojs/svelte": "^7.0.0",
+    "@astrojs/svelte": "9.1.7",
     "@playwright/test": "1.66.1",
     "@tailwindcss/postcss": "4.3.5",
     "@tailwindcss/typography": "0.5.20",
-    "astro": "^5.9.4",
+    "astro": "7.5.3",
     "postcss": "8.5.35",
     "tailwindcss": "4.3.5",
     "typescript": "^5.9.3"

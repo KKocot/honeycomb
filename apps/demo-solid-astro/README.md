@@ -1,6 +1,6 @@
 # Honeycomb Solid Demo (Astro)
 
-Interactive demo of `@hiveio/honeycomb-solid` components in an **Astro 5** project using Solid.js islands.
+Interactive demo of `@hiveio/honeycomb-solid` components in an **Astro 7** project using Solid.js islands.
 
 **Dev server:** http://localhost:3038/demo/solid-astro/
 

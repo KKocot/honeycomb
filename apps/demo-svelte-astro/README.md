@@ -1,6 +1,6 @@
 # Honeycomb Svelte Demo (Astro)
 
-Interactive demo of `@hiveio/honeycomb-svelte` components in an **Astro 5** project using Svelte islands.
+Interactive demo of `@hiveio/honeycomb-svelte` components in an **Astro 7** project using Svelte islands.
 
 **Dev server:** http://localhost:3043/demo/svelte-astro/
 

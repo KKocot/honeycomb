@@ -1,6 +1,6 @@
 # Honeycomb React Demo (Astro)
 
-Interactive demo of `@hiveio/honeycomb-react` components in an **Astro 5** project using React islands.
+Interactive demo of `@hiveio/honeycomb-react` components in an **Astro 7** project using React islands.
 
 **Dev server:** http://localhost:3035/demo/react-astro/
 
