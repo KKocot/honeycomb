@@ -1,18 +1,18 @@
 <script lang="ts">
-  import { browser } from "$app/environment";
+  import { browser } from "$app/env";
   import { onMount } from "svelte";
   import { HiveProvider } from "@hiveio/honeycomb-svelte";
-  import HeroSection from "$lib/showcase/HeroSection.svelte";
-  import AvatarSection from "$lib/showcase/AvatarSection.svelte";
-  import UserCardSection from "$lib/showcase/UserCardSection.svelte";
-  import BalanceCardSection from "$lib/showcase/BalanceCardSection.svelte";
-  import ManabarSection from "$lib/showcase/ManabarSection.svelte";
-  import PostCardSection from "$lib/showcase/PostCardSection.svelte";
-  import PostListSection from "$lib/showcase/PostListSection.svelte";
-  import AuthorPostListSection from "$lib/showcase/AuthorPostListSection.svelte";
-  import RendererSection from "$lib/showcase/RendererSection.svelte";
-  import ApiTrackerSection from "$lib/showcase/ApiTrackerSection.svelte";
-  import HooksSection from "$lib/showcase/HooksSection.svelte";
+  import HeroSection from "#lib/showcase/HeroSection.svelte";
+  import AvatarSection from "#lib/showcase/AvatarSection.svelte";
+  import UserCardSection from "#lib/showcase/UserCardSection.svelte";
+  import BalanceCardSection from "#lib/showcase/BalanceCardSection.svelte";
+  import ManabarSection from "#lib/showcase/ManabarSection.svelte";
+  import PostCardSection from "#lib/showcase/PostCardSection.svelte";
+  import PostListSection from "#lib/showcase/PostListSection.svelte";
+  import AuthorPostListSection from "#lib/showcase/AuthorPostListSection.svelte";
+  import RendererSection from "#lib/showcase/RendererSection.svelte";
+  import ApiTrackerSection from "#lib/showcase/ApiTrackerSection.svelte";
+  import HooksSection from "#lib/showcase/HooksSection.svelte";
 
   interface NavItem {
     id: string;

@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { browser } from "$app/environment";
+  import { browser } from "$app/env";
   import { HiveProvider } from "@hiveio/honeycomb-svelte";
-  import StatusDisplay from "$lib/StatusDisplay.svelte";
-  import { healthCheckerServices } from "$lib/health-checker-config";
+  import StatusDisplay from "#lib/StatusDisplay.svelte";
+  import { healthCheckerServices } from "#lib/health-checker-config.ts";
 </script>
 
 {#if browser}

@@ -22,29 +22,17 @@ npm install -D @sveltejs/adapter-node @tailwindcss/postcss @tailwindcss/typograp
 
 ### 3. Configure SvelteKit
 
-```js
-// svelte.config.js
-import adapter from "@sveltejs/adapter-node";
-import { vitePreprocess } from "@sveltejs/vite-plugin-svelte";
-
-export default {
-  preprocess: vitePreprocess(),
-  kit: {
-    adapter: adapter(),
-  },
-};
-```
-
-Add `wasmUrlPlugin` so `@hiveio/wax` WASM binary resolves correctly:
+SvelteKit 3 takes its configuration in `vite.config.ts`. Add `wasmUrlPlugin` so `@hiveio/wax` WASM binary resolves correctly:
 
 ```ts
 // vite.config.ts
+import adapter from "@sveltejs/adapter-node";
 import { sveltekit } from "@sveltejs/kit/vite";
 import { defineConfig } from "vite";
 import { wasmUrlPlugin } from "@hiveio/honeycomb-svelte/plugins";
 
 export default defineConfig({
-  plugins: [sveltekit(), wasmUrlPlugin()],
+  plugins: [sveltekit({ adapter: adapter() }), wasmUrlPlugin()],
 });
 ```
 
@@ -93,7 +81,7 @@ Since `@hiveio/wax` uses WASM and browser APIs, guard Hive components with `{#if
 ```svelte
 <!-- src/routes/+page.svelte -->
 <script lang="ts">
-  import { browser } from "$app/environment";
+  import { browser } from "$app/env";
   import { HiveProvider, HiveAvatar, HiveUserCard } from "@hiveio/honeycomb-svelte";
 </script>
 

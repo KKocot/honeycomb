@@ -3,6 +3,9 @@
   "version": "0.0.1",
   "private": true,
   "type": "module",
+  "imports": {
+    "#lib/*": "./src/lib/*"
+  },
   "scripts": {
     "dev": "vite dev --port 3042 --host 127.0.0.1",
     "build": "vite build",
@@ -26,14 +29,14 @@
   },
   "devDependencies": {
     "@playwright/test": "1.66.1",
-    "@sveltejs/adapter-node": "^5.0.0",
-    "@sveltejs/kit": "^2.0.0",
-    "@sveltejs/vite-plugin-svelte": "^5.0.0",
+    "@sveltejs/adapter-node": "6.0.8",
+    "@sveltejs/kit": "3.7.0",
+    "@sveltejs/vite-plugin-svelte": "7.4.0",
     "@tailwindcss/postcss": "4.3.5",
     "@tailwindcss/typography": "0.5.20",
     "postcss": "8.5.35",
     "tailwindcss": "4.3.5",
     "typescript": "6.0.3",
-    "vite": "7.3.8"
+    "vite": "8.4.5"
   }
 }
