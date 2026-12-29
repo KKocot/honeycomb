@@ -239,7 +239,7 @@ React, Solid.js, and Svelte use snake_case naming (e.g. `is_loading`, `post_coun
 | demo-solid-astro | Astro + Solid.js | [View](https://honeycomb.bard-dev.com/demo/solid-astro) |
 | demo-solid-start | SolidStart | [View](https://honeycomb.bard-dev.com/demo/solid-start) |
 | demo-svelte-vite | Vite + Svelte 5 | [View](https://honeycomb.bard-dev.com/demo/svelte-vite) |
-| demo-svelte-kit | SvelteKit 2 | [View](https://honeycomb.bard-dev.com/demo/svelte-kit) |
+| demo-svelte-kit | SvelteKit 3 | [View](https://honeycomb.bard-dev.com/demo/svelte-kit) |
 | demo-svelte-astro | Astro + Svelte 5 | [View](https://honeycomb.bard-dev.com/demo/svelte-astro) |
 | demo-vue-vite | Vite + Vue 3 | [View](https://honeycomb.bard-dev.com/demo/vue-vite) |
 | demo-vue-nuxt | Nuxt 3 | [View](https://honeycomb.bard-dev.com/demo/vue-nuxt) |
