@@ -1,0 +1,406 @@
+import { execFileSync } from "node:child_process";
+import { createPublicKey, verify as verify_signature } from "node:crypto";
+import { existsSync, globSync, readFileSync } from "node:fs";
+import {
+  lock_integrity,
+  parse_lock,
+  source_problem,
+  split_id,
+} from "./lockfile.mjs";
+import { attach, clean, detail, record, table } from "./record.mjs";
+import {
+  REGISTRY,
+  fetch_json,
+  map_limit,
+  package_url,
+  post_json,
+} from "./registry.mjs";
+
+const LOCKFILE = "pnpm-lock.yaml";
+const MANIFESTS = [
+  "package.json",
+  "apps/*/package.json",
+  "packages/*/package.json",
+];
+const DEPENDENCY_FIELDS = [
+  "dependencies",
+  "devDependencies",
+  "optionalDependencies",
+];
+const INSTALL_SCRIPTS = ["preinstall", "install", "postinstall"];
+const NAME_PATTERN = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/;
+
+const MIN_AGE_DAYS = 3;
+const RECHECK_AGE_DAYS = 7;
+const DAY_MS = 86_400_000;
+const CONCURRENCY = 16;
+const OSV_BATCH = 500;
+const MAX_BUFFER = 64 * 1024 * 1024;
+
+function read_refresh() {
+  const names = (process.env.IN_REFRESH ?? "").split(/[\s,]+/).filter(Boolean);
+  const invalid = names.find((name) => !NAME_PATTERN.test(name));
+  if (invalid)
+    throw new Error(`refresh: niepoprawna nazwa ${JSON.stringify(invalid)}`);
+  return names;
+}
+
+function read_manifests() {
+  return globSync(MANIFESTS)
+    .sort()
+    .map((path) => `${path}\n${readFileSync(path, "utf8")}`)
+    .join("\n");
+}
+
+function run_pnpm(args) {
+  execFileSync("pnpm", [...args, "--lockfile-only", "--ignore-scripts"], {
+    stdio: "inherit",
+  });
+}
+
+function update_lock(refresh) {
+  if (process.env.HAS_PATCH !== "true" && refresh.length === 0) {
+    run_pnpm(["install", "--frozen-lockfile"]);
+    execFileSync("git", ["diff", "--exit-code", "--stat", "--", LOCKFILE], {
+      stdio: "inherit",
+    });
+    return;
+  }
+
+  const manifests = read_manifests();
+  run_pnpm(["install", "--no-frozen-lockfile"]);
+  if (refresh.length > 0) {
+    run_pnpm(["-r", "update", ...refresh, "--depth", "Infinity", "--no-save"]);
+  }
+  if (read_manifests() !== manifests) {
+    throw new Error(
+      "aktualizacja locka zmienila package.json, a miala zmienic tylko lockfile",
+    );
+  }
+}
+
+async function load_keys() {
+  const { keys } = await fetch_json(`${REGISTRY}-/npm/v1/keys`);
+  return new Map(
+    keys.map(({ keyid, key, expires }) => {
+      const der = Buffer.from(key, "base64");
+      const public_key = createPublicKey({
+        key: der,
+        format: "der",
+        type: "spki",
+      });
+      return [
+        keyid,
+        { public_key, expires: expires ? Date.parse(expires) : Infinity },
+      ];
+    }),
+  );
+}
+
+function has_valid_signature({ id, dist, keys, published }) {
+  const message = Buffer.from(`${id}:${dist.integrity}`);
+  return (dist.signatures ?? []).some(({ keyid, sig }) => {
+    const key = keys.get(keyid);
+    if (!key || (published && published >= key.expires)) return false;
+    return verify_signature(
+      "sha256",
+      message,
+      key.public_key,
+      Buffer.from(sig, "base64"),
+    );
+  });
+}
+
+async function check_locked([id, resolution], keys) {
+  const source = source_problem(resolution);
+  if (source) return [`${id}: ${source}`];
+  const { name, version } = split_id(id);
+  try {
+    const { dist } = await fetch_json(package_url(name, version));
+    const problems = [];
+    if (dist.integrity !== lock_integrity(resolution))
+      problems.push("integrity inne niz w rejestrze");
+    if (!dist.tarball.startsWith(REGISTRY))
+      problems.push("tarball spoza rejestru");
+    if (!has_valid_signature({ id, dist, keys }))
+      problems.push("brak poprawnego podpisu rejestru");
+    return problems.map((problem) => `${id}: ${problem}`);
+  } catch (error) {
+    return [`${id}: sprawdzenie nieudane: ${error.message}`];
+  }
+}
+
+async function osv_ids(ids) {
+  const found = new Map();
+  for (let start = 0; start < ids.length; start += OSV_BATCH) {
+    const batch = ids.slice(start, start + OSV_BATCH);
+    const queries = batch.map((id) => {
+      const { name, version } = split_id(id);
+      return { version, package: { name, ecosystem: "npm" } };
+    });
+    const { results } = await post_json("https://api.osv.dev/v1/querybatch", {
+      queries,
+    });
+    if (results?.length !== batch.length)
+      throw new Error("OSV: niepelna odpowiedz");
+    results.forEach(({ vulns }, index) => {
+      if (vulns)
+        found.set(
+          batch[index],
+          vulns.map((vuln) => vuln.id),
+        );
+    });
+  }
+  return found;
+}
+
+// Czyta tresc attestation; podpisu sigstore nie weryfikuje, bo Node nie ma do tego narzedzia.
+async function describe_attestation(dist, problems) {
+  if (!dist.attestations) return "nie";
+  const { attestations } = await fetch_json(dist.attestations.url);
+  const provenance = attestations.find(({ predicateType }) =>
+    predicateType.includes("slsa.dev"),
+  );
+  if (!provenance) return "tak, bez provenance";
+
+  const payload = provenance.bundle.dsseEnvelope.payload;
+  const { subject, predicate } = JSON.parse(
+    Buffer.from(payload, "base64").toString("utf8"),
+  );
+  const digest = Buffer.from(
+    dist.integrity.replace("sha512-", ""),
+    "base64",
+  ).toString("hex");
+  if (!subject.some((entry) => entry.digest.sha512 === digest)) {
+    problems.push("attestation dotyczy innego tarballa");
+  }
+
+  const build = predicate.buildDefinition;
+  const config = predicate.invocation?.configSource;
+  const repository =
+    build?.externalParameters?.workflow?.repository ??
+    config?.uri ??
+    "repo nieznane";
+  const commit =
+    build?.resolvedDependencies?.[0]?.digest?.gitCommit ??
+    config?.digest?.sha1 ??
+    "";
+  return `${repository.replace("https://github.com/", "")} ${commit.slice(0, 10)}`.trim();
+}
+
+async function inspect_new({ id, direct, old_versions, vulns, keys }) {
+  const { name, version } = split_id(id);
+  const problems = [];
+  const notes = [];
+  const base = {
+    id,
+    kind: direct ? "bezposrednia" : "przechodnia",
+    previous: old_versions,
+  };
+  try {
+    const packument = await fetch_json(package_url(name));
+    const manifest = packument.versions[version];
+    const published = packument.time[version];
+    const age_days = (Date.now() - Date.parse(published)) / DAY_MS;
+    const publisher = manifest._npmUser?.name ?? "brak";
+    const previous_publishers = old_versions
+      .map((old_version) => packument.versions[old_version]?._npmUser?.name)
+      .filter(Boolean);
+    const scripts = INSTALL_SCRIPTS.filter(
+      (script) => manifest.scripts?.[script],
+    );
+    if (manifest.gypfile) scripts.push("node-gyp");
+
+    if (!(age_days >= MIN_AGE_DAYS))
+      problems.push(`mlodsza niz ${MIN_AGE_DAYS} dni`);
+    else if (age_days < RECHECK_AGE_DAYS) notes.push("wiek 3-6 dni (W2)");
+    if (
+      !has_valid_signature({
+        id,
+        dist: manifest.dist,
+        keys,
+        published: Date.parse(published),
+      })
+    ) {
+      problems.push("brak poprawnego podpisu rejestru");
+    }
+    if (
+      previous_publishers.length > 0 &&
+      !previous_publishers.includes(publisher)
+    ) {
+      notes.push(
+        `publikujacy wczesniej: ${[...new Set(previous_publishers)].join(", ")}`,
+      );
+    }
+    if (vulns.length > 0) notes.push(`OSV: ${vulns.join(" ")}`);
+    if (manifest.deprecated) notes.push(`deprecated: ${manifest.deprecated}`);
+
+    const attestation = await describe_attestation(manifest.dist, problems);
+    const git_head = manifest.gitHead ?? "brak";
+    const age = Math.floor(age_days);
+    return {
+      ...base,
+      published,
+      age,
+      publisher,
+      git_head,
+      attestation,
+      scripts,
+      problems,
+      notes,
+    };
+  } catch (error) {
+    problems.push(`sprawdzenie nieudane: ${error.message}`);
+    return { ...base, scripts: [], problems, notes };
+  }
+}
+
+function direct_names() {
+  const manifests = globSync(MANIFESTS).map((path) =>
+    JSON.parse(readFileSync(path, "utf8")),
+  );
+  return new Set(
+    manifests.flatMap((manifest) =>
+      DEPENDENCY_FIELDS.flatMap((field) => Object.keys(manifest[field] ?? {})),
+    ),
+  );
+}
+
+function group_versions(lock) {
+  const versions = new Map();
+  for (const id of lock.keys()) {
+    const { name, version } = split_id(id);
+    versions.set(name, [...(versions.get(name) ?? []), version]);
+  }
+  return versions;
+}
+
+function report_new(packages) {
+  if (packages.length === 0) {
+    detail("\nBrak paczek nowych lub zmienionych wzgledem HEAD.");
+    return;
+  }
+  const header = [
+    "Paczka",
+    "Rodzaj",
+    "Wczesniej",
+    "Publikacja",
+    "Publikujacy",
+    "gitHead",
+    "Attestation",
+    "Skrypty",
+    "Wynik",
+  ];
+  const rows = packages.map((entry) => [
+    entry.id,
+    entry.kind,
+    entry.previous.join(", ") || "nowa nazwa",
+    entry.published ? `${entry.published} (${entry.age} dni)` : "brak",
+    entry.publisher ?? "brak",
+    entry.git_head?.slice(0, 10) ?? "brak",
+    entry.attestation ?? "brak",
+    entry.scripts.join(", ") || "brak",
+    [
+      ...entry.problems.map((problem) => `FAIL ${problem}`),
+      ...entry.notes,
+    ].join("; ") || "OK",
+  ]);
+  detail(`\n### Paczki nowe i zmienione wzgledem HEAD: ${packages.length}\n`);
+  detail(table(header, rows));
+  attach("nowe-paczki.json", `${JSON.stringify(packages, null, 2)}\n`);
+}
+
+function report_problems(check, problems, note) {
+  record({ check, status: problems.length > 0 ? "FAIL" : "PASS", note });
+  if (problems.length > 0) {
+    detail(`\n### ${check}: problemy\n`);
+    detail(problems.map((problem) => `- ${clean(problem)}`).join("\n"));
+  }
+}
+
+async function verify_lock(refresh) {
+  const lock = parse_lock(readFileSync(LOCKFILE, "utf8"));
+  const git_options = { encoding: "utf8", maxBuffer: MAX_BUFFER };
+  const old_lock = parse_lock(
+    execFileSync("git", ["show", `HEAD:${LOCKFILE}`], git_options),
+  );
+  const versions = group_versions(lock);
+  const old_versions = group_versions(old_lock);
+  const keys = await load_keys();
+
+  const config_problems = [];
+  if (lock.size === 0) config_problems.push("brak wpisow w sekcji packages");
+  if (
+    existsSync(".npmrc") &&
+    /registry/i.test(readFileSync(".npmrc", "utf8"))
+  ) {
+    config_problems.push(".npmrc zmienia rejestr paczek");
+  }
+  for (const name of refresh) {
+    const after = versions.get(name)?.join(", ");
+    detail(
+      `- refresh ${name}: ${old_versions.get(name)?.join(", ") ?? "brak"} -> ${after ?? "brak"}`,
+    );
+    if (!after) config_problems.push(`refresh: ${name} nie wystepuje w locku`);
+  }
+
+  const checked = await map_limit([...lock], CONCURRENCY, (entry) =>
+    check_locked(entry, keys),
+  );
+  report_problems(
+    "lock: integrity, zrodlo, podpisy",
+    [...config_problems, ...checked.flat()],
+    `${lock.size} paczek, poprzednio ${old_lock.size}`,
+  );
+
+  const vulns = await osv_ids([...lock.keys()]);
+  const malicious = [...vulns].flatMap(([id, ids]) =>
+    ids
+      .filter((vuln) => vuln.startsWith("MAL-"))
+      .map((vuln) => `${id}: ${vuln}`),
+  );
+  report_problems(
+    "lock: OSV",
+    malicious,
+    `wpisy MAL-: ${malicious.length}, paczki z innymi wpisami: ${vulns.size} (wage ocenia audyt)`,
+  );
+
+  const names = direct_names();
+  const added = [...lock.keys()].filter((id) => !old_lock.has(id));
+  const packages = await map_limit(added, CONCURRENCY / 2, (id) => {
+    const { name } = split_id(id);
+    return inspect_new({
+      id,
+      direct: names.has(name),
+      old_versions: old_versions.get(name) ?? [],
+      vulns: vulns.get(id) ?? [],
+      keys,
+    });
+  });
+  report_new(packages);
+  const with_scripts = packages.filter(
+    ({ scripts }) => scripts.length > 0,
+  ).length;
+  report_problems(
+    "nowe paczki: wiek, podpis, attestation",
+    packages.flatMap(({ id, problems }) =>
+      problems.map((problem) => `${id}: ${problem}`),
+    ),
+    `${packages.length} nowych lub zmienionych, ze skryptami instalacyjnymi ${with_scripts}`,
+  );
+}
+
+const command = process.argv[2];
+if (command === "update") {
+  update_lock(read_refresh());
+} else if (command === "verify") {
+  await verify_lock(read_refresh()).catch((error) => {
+    record({
+      check: "weryfikacja locka",
+      status: "FAIL",
+      note: `przerwana: ${error.message}`,
+    });
+  });
+} else {
+  throw new Error("uzycie: deps.mjs update|verify");
+}

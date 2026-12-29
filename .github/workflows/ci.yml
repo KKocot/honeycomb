@@ -1,0 +1,348 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      patch:
+        description: "Niezacommitowane zmiany: git diff --binary, gzip, base64 (caly payload do 65535 znakow)"
+        type: string
+        default: ""
+      refresh:
+        description: "Paczki przechodnie do odswiezenia w locku: nazwy rozdzielone spacja"
+        type: string
+        default: ""
+      only:
+        description: "Zakres (job deps i raport ida zawsze)"
+        type: choice
+        options: [all, deps, quality, e2e, docker, smoke]
+        default: all
+      smoke_urls:
+        description: "Adresy do sprawdzenia w Chromium, rozdzielone spacja"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name == 'push' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  NO_COLOR: "1"
+  npm_config_registry: https://registry.npmjs.org/
+  COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+  DO_NOT_TRACK: "1"
+  TURBO_TELEMETRY_DISABLED: "1"
+  NEXT_TELEMETRY_DISABLED: "1"
+  NUXT_TELEMETRY_DISABLED: "1"
+  ASTRO_TELEMETRY_DISABLED: "1"
+
+jobs:
+  deps:
+    name: Paczki
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      OUT_KEY: deps
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Patch
+        env:
+          IN_PATCH: ${{ inputs.patch }}
+        run: bash .github/scripts/run-check.sh "patch" - bash .github/scripts/apply.sh
+      - name: pnpm przez corepack
+        run: |
+          corepack enable
+          corepack install
+      - name: Aktualizacja pnpm-lock.yaml
+        env:
+          HAS_PATCH: ${{ inputs.patch != '' && github.event_name == 'workflow_dispatch' }}
+          IN_REFRESH: ${{ inputs.refresh }}
+        run: bash .github/scripts/run-check.sh "aktualizacja locka" - node .github/scripts/deps.mjs update
+      - name: Weryfikacja calego locka
+        env:
+          IN_REFRESH: ${{ inputs.refresh }}
+        run: node .github/scripts/deps.mjs verify
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: deps
+          path: |
+            package.json
+            pnpm-lock.yaml
+            apps/*/package.json
+            packages/*/package.json
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: wynik-${{ env.OUT_KEY }}
+          path: ${{ runner.temp }}/out
+          retention-days: 7
+
+  quality:
+    name: Jakosc
+    needs: deps
+    if: ${{ contains(fromJSON('["all", "quality"]'), inputs.only || 'all') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      OUT_KEY: quality
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: deps
+          path: ${{ runner.temp }}/deps
+      - name: Instalacja
+        id: setup
+        env:
+          IN_PATCH: ${{ inputs.patch }}
+        run: bash .github/scripts/run-check.sh "instalacja" - bash .github/scripts/setup.sh
+      - name: Audyt
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: node .github/scripts/audit.mjs
+      - name: Build 20 workspace
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: node .github/scripts/quality.mjs build
+      # Po buildzie, bo svelte-kit sync, astro sync i nuxt prepare czytaja configi importujace dist paczek.
+      - name: Generowanie typow i typecheck
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: node .github/scripts/quality.mjs typecheck
+      - name: Lint
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: node .github/scripts/quality.mjs lint
+      - name: Vitest
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: node .github/scripts/quality.mjs test
+      - name: Zawartosc 4 paczek npm
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: node .github/scripts/quality.mjs pack
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: wynik-${{ env.OUT_KEY }}
+          path: ${{ runner.temp }}/out
+          retention-days: 7
+
+  e2e:
+    name: E2E ${{ matrix.demo }}
+    needs: deps
+    if: ${{ contains(fromJSON('["all", "e2e"]'), inputs.only || 'all') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        # Porty z baseURL w apps/<demo>/playwright.config.ts; zaden config nie startuje serwera sam.
+        include:
+          - {
+              demo: demo-react-astro,
+              port: 3035,
+              ready_path: /demo/react-astro/,
+            }
+          - { demo: demo-react-next, port: 3031, ready_path: /demo/react-next }
+          - {
+              demo: demo-react-remix,
+              port: 3036,
+              ready_path: /demo/react-remix/,
+            }
+          - { demo: demo-react-vite, port: 3034, ready_path: /demo/react-vite/ }
+          - { demo: demo-solid-vite, port: 3032, ready_path: /demo/solid-vite/ }
+          - {
+              demo: demo-svelte-astro,
+              port: 3043,
+              ready_path: /demo/svelte-astro/,
+            }
+          - { demo: demo-svelte-kit, port: 3042, ready_path: / }
+          - {
+              demo: demo-svelte-vite,
+              port: 3041,
+              ready_path: /demo/svelte-vite/,
+            }
+          - { demo: demo-vue-vite, port: 3033, ready_path: /demo/vue-vite/ }
+    env:
+      OUT_KEY: e2e-${{ matrix.demo }}
+      DEMO: ${{ matrix.demo }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: deps
+          path: ${{ runner.temp }}/deps
+      - name: Instalacja
+        env:
+          IN_PATCH: ${{ inputs.patch }}
+        run: bash .github/scripts/run-check.sh "instalacja" "$DEMO" bash .github/scripts/setup.sh
+      - name: Build paczek, z ktorych korzysta demo
+        run: |
+          bash .github/scripts/run-check.sh "build paczek" "$DEMO" \
+            pnpm exec turbo run build --filter="$DEMO^..." --concurrency=2 --env-mode=loose
+      - name: Przegladarka
+        run: |
+          bash .github/scripts/run-check.sh "przegladarka" "$DEMO" \
+            pnpm --filter "$DEMO" exec playwright install --with-deps chromium
+      - name: Serwer i testy
+        id: tests
+        env:
+          PORT: ${{ matrix.port }}
+          READY_PATH: ${{ matrix.ready_path }}
+        run: bash .github/scripts/run-check.sh "serwer i testy" "$DEMO" bash .github/scripts/e2e.sh
+      - name: Podsumowanie testow
+        if: ${{ !cancelled() && steps.tests.outcome != 'skipped' }}
+        run: node .github/scripts/e2e-summary.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ failure() && steps.tests.outcome == 'failure' }}
+        with:
+          name: slady-${{ matrix.demo }}
+          path: apps/${{ matrix.demo }}/test-results
+          if-no-files-found: ignore
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: wynik-${{ env.OUT_KEY }}
+          path: ${{ runner.temp }}/out
+          retention-days: 7
+
+  docker:
+    name: Obraz ${{ matrix.image }}
+    needs: deps
+    if: ${{ contains(fromJSON('["all", "docker"]'), inputs.only || 'all') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [docs, demos, demo-react-next]
+    env:
+      OUT_KEY: docker-${{ matrix.image }}
+      IMAGE: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: deps
+          path: ${{ runner.temp }}/deps
+      # Bez setup.sh: paczki instaluje Dockerfile, host daje tylko pliki w kontekscie builda.
+      - name: Patch i pliki z joba deps
+        env:
+          IN_PATCH: ${{ inputs.patch }}
+        run: bash .github/scripts/run-check.sh "pliki" "Dockerfile.$IMAGE" bash .github/scripts/apply.sh
+      - name: Build obrazu
+        run: |
+          bash .github/scripts/run-check.sh "docker build" "Dockerfile.$IMAGE" \
+            docker build --progress=plain -f "Dockerfile.$IMAGE" -t "honeycomb-$IMAGE:ci" .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: wynik-${{ env.OUT_KEY }}
+          path: ${{ runner.temp }}/out
+          retention-days: 7
+
+  smoke:
+    name: Zrzuty stron
+    needs: deps
+    if: ${{ inputs.smoke_urls != '' && github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      OUT_KEY: smoke
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: deps
+          path: ${{ runner.temp }}/deps
+      - name: Instalacja roota
+        env:
+          IN_PATCH: ${{ inputs.patch }}
+        run: bash .github/scripts/run-check.sh "instalacja" - bash .github/scripts/setup.sh honeycomb
+      - name: Przegladarka
+        run: |
+          bash .github/scripts/run-check.sh "przegladarka" - \
+            pnpm exec playwright install --with-deps chromium
+      - name: Strony w 2 rozmiarach
+        env:
+          IN_SMOKE_URLS: ${{ inputs.smoke_urls }}
+        run: node .github/scripts/shots.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: shots
+          path: ${{ runner.temp }}/shots
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: wynik-${{ env.OUT_KEY }}
+          path: ${{ runner.temp }}/out
+          retention-days: 7
+
+  report:
+    name: Raport
+    needs: [deps, quality, e2e, docker, smoke]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: wynik-*
+          path: ${{ runner.temp }}/results
+          merge-multiple: true
+      - name: Raport i wynik koncowy
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          ONLY: ${{ inputs.only || 'all' }}
+          HAS_SMOKE: ${{ inputs.smoke_urls != '' && github.event_name == 'workflow_dispatch' }}
+        run: node .github/scripts/report.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: report
+          path: |
+            ${{ runner.temp }}/report.md
+            ${{ runner.temp }}/results
+          retention-days: 14
