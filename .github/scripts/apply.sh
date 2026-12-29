@@ -9,6 +9,22 @@ if [[ -n "${IN_PATCH:-}" ]]; then
     echo "::error::patch po rozpakowaniu jest pusty"
     exit 1
   fi
+
+  # Kontrola na osobnym indeksie, zeby odrzucony patch nie zmienil plikow na dysku.
+  check_index="$RUNNER_TEMP/patch.index"
+  GIT_INDEX_FILE="$check_index" git read-tree HEAD
+  GIT_INDEX_FILE="$check_index" git apply --cached --whitespace=nowarn "$patch_file"
+  changes="$(GIT_INDEX_FILE="$check_index" git diff --cached --raw --no-renames HEAD)"
+  ci_changes="$(GIT_INDEX_FILE="$check_index" git diff --cached --name-only --no-renames HEAD -- .github)"
+  if grep -Eq '^:[0-7]+ 120000 ' <<<"$changes"; then
+    echo "::error::patch tworzy symlink"
+    exit 1
+  fi
+  if [[ -n "$ci_changes" ]]; then
+    echo "::error::patch zmienia pliki w .github/"
+    exit 1
+  fi
+
   git apply --whitespace=nowarn "$patch_file"
   git status --short
 fi

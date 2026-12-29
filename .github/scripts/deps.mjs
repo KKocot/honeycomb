@@ -35,7 +35,9 @@ const RECHECK_AGE_DAYS = 7;
 const DAY_MS = 86_400_000;
 const CONCURRENCY = 16;
 const OSV_BATCH = 500;
+const OSV_MAX_PAGES = 50;
 const MAX_BUFFER = 64 * 1024 * 1024;
+const FETCH_TIMEOUT_MS = 120_000;
 
 function read_refresh() {
   const names = (process.env.IN_REFRESH ?? "").split(/[\s,]+/).filter(Boolean);
@@ -133,23 +135,32 @@ async function check_locked([id, resolution], keys) {
 async function osv_ids(ids) {
   const found = new Map();
   for (let start = 0; start < ids.length; start += OSV_BATCH) {
-    const batch = ids.slice(start, start + OSV_BATCH);
-    const queries = batch.map((id) => {
-      const { name, version } = split_id(id);
-      return { version, package: { name, ecosystem: "npm" } };
-    });
-    const { results } = await post_json("https://api.osv.dev/v1/querybatch", {
-      queries,
-    });
-    if (results?.length !== batch.length)
-      throw new Error("OSV: niepelna odpowiedz");
-    results.forEach(({ vulns }, index) => {
-      if (vulns)
-        found.set(
-          batch[index],
-          vulns.map((vuln) => vuln.id),
-        );
-    });
+    let pending = ids.slice(start, start + OSV_BATCH).map((id) => ({ id }));
+    for (let page = 1; pending.length > 0; page += 1) {
+      if (page > OSV_MAX_PAGES)
+        throw new Error(`OSV: ponad ${OSV_MAX_PAGES} stron odpowiedzi`);
+      const queries = pending.map(({ id, page_token }) => {
+        const { name, version } = split_id(id);
+        return { version, package: { name, ecosystem: "npm" }, page_token };
+      });
+      const { results } = await post_json("https://api.osv.dev/v1/querybatch", {
+        queries,
+      });
+      if (results?.length !== pending.length)
+        throw new Error("OSV: niepelna odpowiedz");
+
+      const next_pages = [];
+      results.forEach(({ vulns, next_page_token }, index) => {
+        const { id } = pending[index];
+        if (vulns) {
+          const vuln_ids = vulns.map((vuln) => vuln.id);
+          found.set(id, [...(found.get(id) ?? []), ...vuln_ids]);
+        }
+        if (next_page_token)
+          next_pages.push({ id, page_token: next_page_token });
+      });
+      pending = next_pages;
+    }
   }
   return found;
 }
@@ -275,9 +286,39 @@ function group_versions(lock) {
   return versions;
 }
 
-function report_new(packages) {
+// Checkout ma glebokosc 1, wiec commit sprzed pushu trzeba dociagnac; repo jest publiczne.
+function fetch_commit(sha) {
+  if (!/^[0-9a-f]{40}$/.test(sha) || /^0+$/.test(sha))
+    throw new Error(`push bez poprzedniego commita (${sha || "pusty"})`);
+  execFileSync(
+    "git",
+    ["fetch", "--quiet", "--no-tags", "--depth=1", "origin", sha],
+    {
+      env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+      timeout: FETCH_TIMEOUT_MS,
+    },
+  );
+}
+
+function read_base() {
+  const is_push = process.env.GITHUB_EVENT_NAME === "push";
+  const ref = is_push ? (process.env.BASE_SHA ?? "") : "HEAD";
+  try {
+    if (is_push) fetch_commit(ref);
+    const text = execFileSync("git", ["show", `${ref}:${LOCKFILE}`], {
+      encoding: "utf8",
+      maxBuffer: MAX_BUFFER,
+    });
+    return { ref, lock: parse_lock(text) };
+  } catch (error) {
+    if (!is_push) throw error;
+    return { ref, lock: null, reason: error.message };
+  }
+}
+
+function report_new(packages, base_ref) {
   if (packages.length === 0) {
-    detail("\nBrak paczek nowych lub zmienionych wzgledem HEAD.");
+    detail(`\nBrak paczek nowych lub zmienionych wzgledem ${base_ref}.`);
     return;
   }
   const header = [
@@ -305,7 +346,9 @@ function report_new(packages) {
       ...entry.notes,
     ].join("; ") || "OK",
   ]);
-  detail(`\n### Paczki nowe i zmienione wzgledem HEAD: ${packages.length}\n`);
+  detail(
+    `\n### Paczki nowe i zmienione wzgledem ${base_ref}: ${packages.length}\n`,
+  );
   detail(table(header, rows));
   attach("nowe-paczki.json", `${JSON.stringify(packages, null, 2)}\n`);
 }
@@ -320,12 +363,9 @@ function report_problems(check, problems, note) {
 
 async function verify_lock(refresh) {
   const lock = parse_lock(readFileSync(LOCKFILE, "utf8"));
-  const git_options = { encoding: "utf8", maxBuffer: MAX_BUFFER };
-  const old_lock = parse_lock(
-    execFileSync("git", ["show", `HEAD:${LOCKFILE}`], git_options),
-  );
+  const base = read_base();
   const versions = group_versions(lock);
-  const old_versions = group_versions(old_lock);
+  const old_versions = group_versions(base.lock ?? new Map());
   const keys = await load_keys();
 
   const config_problems = [];
@@ -336,12 +376,20 @@ async function verify_lock(refresh) {
   ) {
     config_problems.push(".npmrc zmienia rejestr paczek");
   }
+  const unchanged = [];
   for (const name of refresh) {
+    const before = old_versions.get(name)?.join(", ");
     const after = versions.get(name)?.join(", ");
-    detail(
-      `- refresh ${name}: ${old_versions.get(name)?.join(", ") ?? "brak"} -> ${after ?? "brak"}`,
-    );
+    detail(`- refresh ${name}: ${before ?? "brak"} -> ${after ?? "brak"}`);
     if (!after) config_problems.push(`refresh: ${name} nie wystepuje w locku`);
+    else if (after === before) unchanged.push(name);
+  }
+  if (unchanged.length > 0) {
+    record({
+      check: "refresh bez zmiany wersji",
+      status: "UWAGA",
+      note: unchanged.join(", "),
+    });
   }
 
   const checked = await map_limit([...lock], CONCURRENCY, (entry) =>
@@ -350,7 +398,7 @@ async function verify_lock(refresh) {
   report_problems(
     "lock: integrity, zrodlo, podpisy",
     [...config_problems, ...checked.flat()],
-    `${lock.size} paczek, poprzednio ${old_lock.size}`,
+    `${lock.size} paczek, poprzednio ${base.lock?.size ?? "brak danych"}`,
   );
 
   const vulns = await osv_ids([...lock.keys()]);
@@ -365,8 +413,18 @@ async function verify_lock(refresh) {
     `wpisy MAL-: ${malicious.length}, paczki z innymi wpisami: ${vulns.size} (wage ocenia audyt)`,
   );
 
+  const new_check = "nowe paczki: wiek, podpis, attestation";
+  if (!base.lock) {
+    record({
+      check: new_check,
+      status: "BRAK",
+      note: `nie sprawdzono, brak locka sprzed pushu: ${base.reason}`,
+    });
+    return;
+  }
+
   const names = direct_names();
-  const added = [...lock.keys()].filter((id) => !old_lock.has(id));
+  const added = [...lock.keys()].filter((id) => !base.lock.has(id));
   const packages = await map_limit(added, CONCURRENCY / 2, (id) => {
     const { name } = split_id(id);
     return inspect_new({
@@ -377,12 +435,12 @@ async function verify_lock(refresh) {
       keys,
     });
   });
-  report_new(packages);
+  report_new(packages, base.ref);
   const with_scripts = packages.filter(
     ({ scripts }) => scripts.length > 0,
   ).length;
   report_problems(
-    "nowe paczki: wiek, podpis, attestation",
+    new_check,
     packages.flatMap(({ id, problems }) =>
       problems.map((problem) => `${id}: ${problem}`),
     ),

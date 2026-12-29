@@ -1,19 +1,20 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
+  "installCommand": "pnpm install --frozen-lockfile --ignore-scripts",
   "buildCommand": "rm -rf .vercel-static && pnpm turbo build --filter=demo-solid-vite --filter=demo-svelte-vite --filter=demo-vue-vite && for f in solid svelte vue; do d=.vercel-static/demo/$f-vite; mkdir -p $d && cp -R apps/demo-$f-vite/dist/. $d/; done",
   "outputDirectory": ".vercel-static",
   "rewrites": [
     {
-      "source": "/demo/solid-vite/:path*",
+      "source": "/demo/solid-vite/:path((?!assets/).*)?",
       "destination": "/demo/solid-vite/index.html"
     },
     {
-      "source": "/demo/svelte-vite/:path*",
+      "source": "/demo/svelte-vite/:path((?!assets/).*)?",
       "destination": "/demo/svelte-vite/index.html"
     },
     {
-      "source": "/demo/vue-vite/:path*",
+      "source": "/demo/vue-vite/:path((?!assets/).*)?",
       "destination": "/demo/vue-vite/index.html"
     }
   ]

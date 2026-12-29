@@ -44,6 +44,7 @@ function read_urls() {
 
 function watch_page(page) {
   const seen = {
+    page_errors: [],
     console_errors: [],
     failed_requests: [],
     bad_assets: [],
@@ -52,12 +53,14 @@ function watch_page(page) {
   page.on("console", (message) => {
     if (message.type() === "error") seen.console_errors.push(message.text());
   });
-  page.on("pageerror", (error) =>
-    seen.console_errors.push(`pageerror: ${error.message}`),
-  );
+  page.on("pageerror", (error) => seen.page_errors.push(error.message));
   page.on("requestfailed", (request) => {
     const reason = request.failure()?.errorText ?? "nieznany blad";
-    seen.failed_requests.push(`${request.method()} ${request.url()} ${reason}`);
+    const entry = `${request.method()} ${request.url()} ${reason}`;
+    const is_asset = request.resourceType() in ASSET_TYPES;
+    // Nawigacja przerywa trwajace pobrania, wiec ERR_ABORTED nie swiadczy o zepsutym pliku.
+    if (is_asset && reason !== "net::ERR_ABORTED") seen.bad_assets.push(entry);
+    else seen.failed_requests.push(entry);
   });
   page.on("response", (response) => {
     const url = response.url();
@@ -115,6 +118,8 @@ async function visit(browser, { url, size, device, file }) {
     if (result.text_length === 0) result.problems.push("pusta strona");
     if (seen.bad_assets.length > 0)
       result.problems.push(`zle JS/CSS: ${seen.bad_assets.length}`);
+    if (seen.page_errors.length > 0)
+      result.problems.push(`wyjatki JS: ${seen.page_errors.length}`);
   } catch (error) {
     result.problems.push(error.message.split("\n")[0]);
   } finally {
@@ -135,6 +140,7 @@ function report_visit({ url, size, problems, seen }) {
   });
 
   const groups = {
+    "Wyjatki JS": seen.page_errors,
     Konsola: console_errors,
     "Nieudane zadania": failed_requests,
     "JS/CSS": seen.bad_assets,
