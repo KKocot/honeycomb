@@ -9,7 +9,11 @@ test.describe("ApiTracker", () => {
   });
 
   test("renders API Tracker section", async ({ page }) => {
-    await expect(page.getByText("API Tracker")).toBeVisible();
+    await expect(
+      page
+        .getByRole("tabpanel", { name: "API Tracker" })
+        .getByRole("heading", { name: "API Tracker" }),
+    ).toBeVisible();
   });
 
   test("shows pill badge with status", async ({ page }) => {
@@ -29,7 +33,7 @@ test.describe("ApiTracker", () => {
     const pill = page.locator("[data-testid='hive-connect-button']");
     await pill.click();
 
-    const tooltip = page.locator("[data-expanded]");
+    const tooltip = page.getByRole("dialog");
     await expect(tooltip).toBeVisible();
     await expect(tooltip.getByText("API Endpoints")).toBeVisible();
   });
@@ -38,7 +42,7 @@ test.describe("ApiTracker", () => {
     const pill = page.locator("[data-testid='hive-connect-button']");
     await pill.click();
 
-    const tooltip = page.locator("[data-expanded]");
+    const tooltip = page.getByRole("dialog");
     await expect(tooltip.locator("text=/\\d+\\/\\d+ healthy/")).toBeVisible();
   });
 
@@ -46,18 +50,20 @@ test.describe("ApiTracker", () => {
     const pill = page.locator("[data-testid='hive-connect-button']");
     await pill.click();
 
-    const tooltip = page.locator("[data-expanded]");
+    const tooltip = page.getByRole("dialog");
     await expect(
       tooltip.locator("[data-testid='hive-endpoint-url']").first(),
     ).toBeVisible();
-    await expect(tooltip.getByText("Healthy").first()).toBeVisible();
+    await expect(
+      tooltip.getByText("Healthy", { exact: true }).first(),
+    ).toBeVisible();
   });
 
   test("tooltip shows refresh button", async ({ page }) => {
     const pill = page.locator("[data-testid='hive-connect-button']");
     await pill.click();
 
-    const tooltip = page.locator("[data-expanded]");
+    const tooltip = page.getByRole("dialog");
     await expect(tooltip.getByText("Refresh")).toBeVisible();
   });
 
@@ -65,7 +71,7 @@ test.describe("ApiTracker", () => {
     const pill = page.locator("[data-testid='hive-connect-button']");
     await pill.click();
 
-    const tooltip = page.locator("[data-expanded]");
+    const tooltip = page.getByRole("dialog");
     const refresh_btn = tooltip.getByText("Refresh");
     await refresh_btn.click();
 
@@ -79,7 +85,7 @@ test.describe("ApiTracker", () => {
     const pill = page.locator("[data-testid='hive-connect-button']");
     await pill.click();
 
-    const tooltip = page.locator("[data-expanded]");
+    const tooltip = page.getByRole("dialog");
     await expect(tooltip.getByText(/Last check:/).first()).toBeVisible();
   });
 
@@ -87,10 +93,13 @@ test.describe("ApiTracker", () => {
     const pill = page.locator("[data-testid='hive-connect-button']");
     await pill.click();
 
-    const tooltip = page.locator("[data-expanded]");
+    const tooltip = page.getByRole("dialog");
     await expect(tooltip).toBeVisible();
 
-    await page.locator("h1").click();
+    await page
+      .getByRole("tabpanel", { name: "API Tracker" })
+      .getByRole("heading", { name: "API Tracker" })
+      .click();
     await expect(tooltip).not.toBeVisible();
   });
 });

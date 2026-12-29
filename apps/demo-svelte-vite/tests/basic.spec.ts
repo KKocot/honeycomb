@@ -3,14 +3,20 @@ import { test, expect } from "@playwright/test";
 test.describe("Honeycomb Svelte Vite Demo", () => {
   test("page loads with header", async ({ page }) => {
     await page.goto("/");
-    await expect(page.locator("header")).toBeVisible();
-    await expect(page.getByText("Honeycomb")).toBeVisible();
-    await expect(page.getByText("Svelte")).toBeVisible();
+    const header = page.getByRole("banner");
+    await expect(header).toBeVisible();
+    await expect(header.getByText("Honeycomb", { exact: true })).toBeVisible();
+    await expect(header.getByText("Svelte", { exact: true })).toBeVisible();
   });
 
   test("shows API Tracker tab by default", async ({ page }) => {
     await page.goto("/");
-    await expect(page.getByText("API Tracker")).toBeVisible();
+    await expect(
+      page.getByRole("tab", { name: "API Tracker", exact: true }),
+    ).toHaveAttribute("aria-selected", "true");
+    await expect(
+      page.getByRole("tabpanel", { name: "API Tracker", exact: true }),
+    ).toBeVisible();
   });
 
   test("renders all tab buttons", async ({ page }) => {
@@ -27,21 +33,26 @@ test.describe("Honeycomb Svelte Vite Demo", () => {
       "Renderer",
     ];
     for (const label of tab_labels) {
-      await expect(page.getByRole("tab", { name: label })).toBeVisible();
+      await expect(
+        page.getByRole("tab", { name: label, exact: true }),
+      ).toBeVisible();
     }
   });
 
   test("switches tabs on click", async ({ page }) => {
     await page.goto("/");
-    await page.getByRole("tab", { name: "Avatar" }).click();
-    await expect(page.getByText("Sizes")).toBeVisible();
+    await page.getByRole("tab", { name: "Avatar", exact: true }).click();
+    await expect(
+      page.getByRole("heading", { name: "Sizes", exact: true }),
+    ).toBeVisible();
   });
 
   test("provider connects to Hive blockchain", async ({ page }) => {
     await page.goto("/?tab=hooks");
-    await expect(
-      page.locator("[data-testid='hive-hook-status']"),
-    ).toHaveText(/connected/i, { timeout: 15000 });
+    await expect(page.locator("[data-testid='hive-hook-status']")).toHaveText(
+      "connected",
+      { timeout: 15000 },
+    );
   });
 
   test("shows footer", async ({ page }) => {

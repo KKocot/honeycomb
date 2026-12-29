@@ -8,12 +8,12 @@ Svelte 5 components and hooks for Hive Blockchain applications. Read-only (passi
 
 ## Requirements
 
-| Dependency | Version | Required |
-|------------|---------|----------|
-| svelte | >= 5.0.0 | Yes |
-| @hiveio/wax | >= 1.28.0 | Yes |
-| tailwindcss | >= 4.0.0 | Recommended (for theme.css) |
-| bits-ui | >= 1.0.0 | Only for ApiTracker |
+| Dependency  | Version   | Required                    |
+| ----------- | --------- | --------------------------- |
+| svelte      | >= 5.0.0  | Yes                         |
+| @hiveio/wax | >= 1.28.0 | Yes                         |
+| tailwindcss | >= 4.0.0  | Recommended (for theme.css) |
+| bits-ui     | >= 1.0.0  | Only for ApiTracker         |
 
 ## Installation
 
@@ -31,11 +31,11 @@ bun add @hiveio/honeycomb-svelte @hiveio/wax svelte
 
 The package exports 3 CSS files -- pick what fits your project:
 
-| File | What it includes | When to use |
-|------|-----------------|-------------|
-| `styles.css` | CSS vars + component styles + Tailwind utilities + theme tokens | Quick start -- all-in-one, no Tailwind needed |
-| `base.css` | CSS vars + component styles only | You have your own Tailwind setup |
-| `theme.css` | `@theme inline` tokens only | Add `hive-*` utility classes to your Tailwind project |
+| File         | What it includes                                                | When to use                                           |
+| ------------ | --------------------------------------------------------------- | ----------------------------------------------------- |
+| `styles.css` | CSS vars + component styles + Tailwind utilities + theme tokens | Quick start -- all-in-one, no Tailwind needed         |
+| `base.css`   | CSS vars + component styles only                                | You have your own Tailwind setup                      |
+| `theme.css`  | `@theme inline` tokens only                                     | Add `hive-*` utility classes to your Tailwind project |
 
 ### Option A: All-in-one (no Tailwind required)
 
@@ -74,7 +74,10 @@ Add `dark` class to `<html>` and apply body classes:
 
 ```html
 <html lang="en" class="dark">
-  <body class="min-h-screen antialiased bg-hive-background text-hive-foreground">
+  <body
+    class="min-h-screen antialiased bg-hive-background text-hive-foreground"
+  ></body>
+</html>
 ```
 
 Light mode works by default (no `dark` class needed).
@@ -122,7 +125,8 @@ Light mode works by default (no `dark` class needed).
 ```svelte
 <!-- src/routes/+page.svelte -->
 <script lang="ts">
-  import { browser } from "$app/environment";
+  // SvelteKit 3. On SvelteKit 2 use: import { browser } from "$app/environment";
+  import { browser } from "$app/env";
   import { HiveProvider } from "@hiveio/honeycomb-svelte";
   import "@hiveio/honeycomb-svelte/styles.css";
 </script>
@@ -183,18 +187,22 @@ export default defineConfig({
 ## Troubleshooting
 
 **Components render without styles**
+
 - Ensure you import `styles.css` or `base.css` in your entry file.
 - If using Option B (own Tailwind), check that `theme.css` is imported in your global CSS.
 
 **White/blank page after adding Tailwind**
+
 - Add `class="dark"` to `<html>` element.
 - Add `bg-hive-background text-hive-foreground` to `<body>`.
 
 **WASM error: Failed to fetch dynamically imported module**
+
 - SvelteKit/Astro: add `wasmUrlPlugin()` from `@hiveio/honeycomb-svelte/plugins` to your Vite config.
 
 **SSR errors with SvelteKit**
-- Wrap `HiveProvider` in `{#if browser}` guard (import `browser` from `$app/environment`).
+
+- Wrap `HiveProvider` in `{#if browser}` guard (import `browser` from `$app/env` on SvelteKit 3, from `$app/environment` on SvelteKit 2).
 - Add `wasmUrlPlugin()` to Vite config.
 
 ## Components

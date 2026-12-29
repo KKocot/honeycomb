@@ -1,52 +1,73 @@
 import { test, expect } from "@playwright/test";
 
 test.describe("HiveProvider", () => {
-  test("page loads with title", async ({ page }) => {
+  test.beforeEach(async ({ page }) => {
     await page.goto("/");
-    await expect(page.locator("h1")).toContainText("Solid Demo");
+    const hooks_tab = page.getByRole("tab", { name: "Hooks" });
+    await hooks_tab.click();
+    await expect(hooks_tab).toHaveAttribute("aria-selected", "true");
+  });
+
+  test("page loads with title", async ({ page }) => {
+    await expect(page).toHaveTitle("Honeycomb Solid Demo");
+    await expect(page.getByRole("contentinfo")).toContainText(
+      "Honeycomb Solid Demo",
+    );
   });
 
   test("shows connection status section", async ({ page }) => {
-    await page.goto("/");
-    await expect(page.getByText("Connection Status")).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Connection Status" }),
+    ).toBeVisible();
   });
 
   test("connects to Hive blockchain", async ({ page }) => {
-    await page.goto("/");
-    const status_dd = page.locator("dt:has-text('Status') + dd");
-    await expect(status_dd).toHaveText(/connected/i, { timeout: 15000 });
+    await expect(page.locator("[data-testid='hive-hook-status']")).toHaveText(
+      "connected",
+      { timeout: 15000 },
+    );
   });
 
   test("displays current endpoint after connection", async ({ page }) => {
-    await page.goto("/");
-    const status_dd = page.locator("dt:has-text('Status') + dd");
-    await expect(status_dd).toHaveText(/connected/i, { timeout: 15000 });
-    const endpoint_dd = page.locator("dt:has-text('Current Endpoint') + dd");
-    await expect(endpoint_dd).not.toHaveText("None");
+    await expect(page.locator("[data-testid='hive-hook-status']")).toHaveText(
+      "connected",
+      { timeout: 15000 },
+    );
+    await expect(page.locator("[data-testid='hive-hook-endpoint']")).toHaveText(
+      /^https:\/\//,
+    );
   });
 
   test("shows API Endpoints section", async ({ page }) => {
-    await page.goto("/");
-    await expect(page.getByText("API Endpoints")).toBeVisible();
-    const status_dd = page.locator("dt:has-text('Status') + dd");
-    await expect(status_dd).toHaveText(/connected/i, { timeout: 15000 });
+    await expect(page.locator("[data-testid='hive-hook-status']")).toHaveText(
+      "connected",
+      { timeout: 15000 },
+    );
+    await expect(
+      page.getByRole("heading", { name: /All Endpoints \([1-9]\d*\)/ }),
+    ).toBeVisible();
     await expect(
       page.locator("[data-testid='hive-hook-endpoint-url']").first(),
     ).toBeVisible();
   });
 
   test("shows green indicator when connected", async ({ page }) => {
-    await page.goto("/");
-    const status_dd = page.locator("dt:has-text('Status') + dd");
-    await expect(status_dd).toHaveText(/connected/i, { timeout: 15000 });
-    await expect(
-      page.locator("[data-testid='hive-hook-status-dot']").first(),
-    ).toBeVisible();
+    await expect(page.locator("[data-testid='hive-hook-status']")).toHaveText(
+      "connected",
+      { timeout: 15000 },
+    );
+    const status_dot = page.locator("[data-testid='hive-hook-status-dot']");
+    await expect(status_dot).toBeVisible();
+    await expect(status_dot).toHaveClass(/bg-green-500/);
   });
 
+  // HiveProvider creates the chain only after client-side detection.
   test("shows client side detection", async ({ page }) => {
-    await page.goto("/");
-    const client_dd = page.locator("dt:has-text('Client Side') + dd");
-    await expect(client_dd).toHaveText("Yes");
+    await expect(
+      page.getByRole("button", { name: "Fetch Global Properties" }),
+    ).toBeVisible({ timeout: 15000 });
+    await expect(
+      page.getByText("Waiting for chain connection..."),
+    ).not.toBeVisible();
   });
 });

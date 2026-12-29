@@ -5,12 +5,14 @@ test.describe("ApiTracker", () => {
     await page.goto("/");
     await expect(
       page.locator("[data-testid='hive-connection-status']").first(),
-    ).toHaveText(/connected/i, { timeout: 15000 });
+    ).toHaveText("connected", { timeout: 15000 });
   });
 
   test("renders API Tracker section", async ({ page }) => {
     await expect(
-      page.getByRole("heading", { name: "API Tracker" }),
+      page
+        .getByRole("tabpanel", { name: "API Tracker" })
+        .getByRole("heading", { name: "API Tracker" }),
     ).toBeVisible();
   });
 
@@ -52,7 +54,9 @@ test.describe("ApiTracker", () => {
     await expect(
       tooltip.locator("[data-testid='hive-endpoint-url']").first(),
     ).toBeVisible();
-    await expect(tooltip.getByText("Healthy").first()).toBeVisible();
+    await expect(
+      tooltip.getByText("Healthy", { exact: true }).first(),
+    ).toBeVisible();
   });
 
   test("tooltip shows refresh button", async ({ page }) => {
@@ -92,7 +96,10 @@ test.describe("ApiTracker", () => {
     const tooltip = page.getByRole("dialog");
     await expect(tooltip).toBeVisible();
 
-    await page.locator("h1").click();
+    await page
+      .getByRole("tabpanel", { name: "API Tracker" })
+      .getByRole("heading", { name: "API Tracker" })
+      .click();
     await expect(tooltip).not.toBeVisible();
   });
 });

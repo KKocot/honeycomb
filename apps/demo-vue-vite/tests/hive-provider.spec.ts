@@ -5,7 +5,7 @@ test.describe("HiveProvider", () => {
     await page.goto("/");
     await expect(
       page.locator("[data-testid='hive-connection-status']").first(),
-    ).toHaveText(/connected|connecting/i, { timeout: 15000 });
+    ).toHaveText(/^(connected|connecting)$/, { timeout: 15000 });
 
     const hooks_tab = page.locator('button[role="tab"]', {
       hasText: "Hooks",
@@ -15,7 +15,10 @@ test.describe("HiveProvider", () => {
   });
 
   test("page loads with title", async ({ page }) => {
-    await expect(page.locator("h1")).toContainText("Honeycomb Vue Demo");
+    await expect(page).toHaveTitle("Honeycomb Vue Demo");
+    await expect(page.getByRole("contentinfo")).toContainText(
+      "Honeycomb Vue Demo",
+    );
   });
 
   test("shows connection status section", async ({ page }) => {
@@ -23,9 +26,10 @@ test.describe("HiveProvider", () => {
   });
 
   test("connects to Hive blockchain", async ({ page }) => {
-    await expect(
-      page.locator("[data-testid='hive-hook-status']"),
-    ).toHaveText(/connected/i, { timeout: 15000 });
+    await expect(page.locator("[data-testid='hive-hook-status']")).toHaveText(
+      "connected",
+      { timeout: 15000 },
+    );
   });
 
   test("displays current endpoint after connection", async ({ page }) => {

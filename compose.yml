@@ -26,7 +26,15 @@ services:
     expose:
       - "3030"
     healthcheck:
-      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:3030/docs"]
+      test:
+        [
+          "CMD",
+          "wget",
+          "--no-verbose",
+          "--tries=1",
+          "--spider",
+          "http://127.0.0.1:3030/docs",
+        ]
       interval: 30s
       timeout: 5s
       start_period: 30s
@@ -92,7 +100,15 @@ services:
     expose:
       - "3031"
     healthcheck:
-      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:3031/demo/react-next"]
+      test:
+        [
+          "CMD",
+          "wget",
+          "--no-verbose",
+          "--tries=1",
+          "--spider",
+          "http://127.0.0.1:3031/demo/react-next",
+        ]
       interval: 30s
       timeout: 5s
       start_period: 30s
@@ -123,8 +139,6 @@ services:
     read_only: true
     tmpfs:
       - /tmp:uid=101,gid=101
-      - /var/cache/nginx:uid=101,gid=101
-      - /var/run:uid=101,gid=101
       - /var/log/nginx:uid=101,gid=101
     security_opt:
       - no-new-privileges:true
@@ -139,7 +153,15 @@ services:
     expose:
       - "8080"
     healthcheck:
-      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:8080/demo/solid-vite/"]
+      test:
+        [
+          "CMD",
+          "wget",
+          "--no-verbose",
+          "--tries=1",
+          "--spider",
+          "http://127.0.0.1:8080/demo/solid-vite/",
+        ]
       interval: 30s
       timeout: 5s
       start_period: 10s

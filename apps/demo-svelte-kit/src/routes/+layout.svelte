@@ -35,7 +35,7 @@
         />
       </svg>
       <span class="font-bold text-lg">Honeycomb</span>
-      <span class="text-xs text-muted-foreground font-medium hidden sm:inline"
+      <span class="text-xs text-muted-foreground font-medium max-sm:hidden"
         >Svelte + SvelteKit</span
       >
     </div>
